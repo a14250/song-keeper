@@ -29,7 +29,7 @@ const FILTERS = [
 const $ = (id) => document.getElementById(id);
 
 function escapeHtml(s) {
-  return String(s ?? '').replace(/[&<>&quot;']/g, c => ({
+  return String(s ?? '').replace(/[&<>'\u0022]/g, c => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[c]));
 }
