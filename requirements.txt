@@ -1,0 +1,4 @@
+flask>=3.0
+mutagen>=1.48
+musicdl>=2.14
+requests>=2.31
