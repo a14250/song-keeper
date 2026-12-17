@@ -7,8 +7,8 @@
 
 import os
 import re
-import shutil
 import time
+import base64
 
 from mutagen.mp3 import MP3
 from mutagen.id3 import USLT, APIC
@@ -21,7 +21,7 @@ import lyric_norm
 AUDIO_EXTS = {'.mp3', '.flac', '.m4a', '.ogg', '.oga', '.opus', '.wma', '.ape', '.wav'}
 COVER_IMAGE_EXTS = {'.jpg', '.jpeg', '.png', '.webp', '.bmp'}
 
-# 删除备份的回收站目录（扫描时跳过，避免被移走的曲目重新出现）
+# 历史回收站目录（扫描时跳过，避免旧备份曲目重新出现）
 TRASH_DIR_NAME = '.song-keeper-trash'
 SKIP_DIRS = {TRASH_DIR_NAME}
 
@@ -29,17 +29,12 @@ SKIP_DIRS = {TRASH_DIR_NAME}
 COVER_FILENAMES = {'cover', 'folder', '封面', 'album', 'front', 'folder.png'}
 
 
-# ---------------------------------------------------------------------------
-# 扫描
-# ---------------------------------------------------------------------------
-
 def scan_folder(folder: str, recursive: bool = True) -> list:
     tracks = []
     if not folder or not os.path.isdir(folder):
         return tracks
     walker = os.walk(folder) if recursive else [(folder, os.listdir(folder), [])]
     for root, dirs, files in walker:
-        # 跳过回收站目录与隐藏目录，避免被删曲目重新出现
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith('.')]
         for name in files:
             ext = os.path.splitext(name)[1].lower()
@@ -52,10 +47,6 @@ def scan_folder(folder: str, recursive: bool = True) -> list:
     tracks.sort(key=lambda t: t['filename'].lower())
     return tracks
 
-
-# ---------------------------------------------------------------------------
-# 读取
-# ---------------------------------------------------------------------------
 
 def _open_audio(path: str):
     ext = os.path.splitext(path)[1].lower()
@@ -80,10 +71,6 @@ def _first(values):
 
 
 def _split_filename(stem: str) -> tuple:
-    """从文件名（去扩展名）解析标题 / 艺人。
-
-    常见命名：`标题 - 艺人`、`标题 - 艺人 - 专辑`；拆不开时整串作为标题。
-    """
     parts = [p.strip() for p in re.split(r'\s[-–—]\s', stem) if p.strip()]
     if len(parts) >= 2:
         return parts[0], parts[1]
@@ -91,7 +78,6 @@ def _split_filename(stem: str) -> tuple:
 
 
 def read_lyric(audio, fmt: str) -> str:
-    """返回原始内嵌歌词字符串（可能含字面转义 / 占位）。"""
     if fmt == 'mp3':
         tags = audio.tags
         if tags is None:
@@ -114,7 +100,6 @@ def read_lyric(audio, fmt: str) -> str:
 
 
 def read_cover(audio, fmt: str):
-    """返回 (cover_bytes, mime)；无封面返回 (None, '')。"""
     if fmt == 'mp3':
         tags = audio.tags
         if tags is None:
@@ -130,6 +115,14 @@ def read_cover(audio, fmt: str):
             return bytes(p.data), (p.mime or 'image/jpeg')
         return None, ''
     if fmt == 'ogg':
+        for b in (audio.get('metadata_block_picture') or []):
+            try:
+                blob = base64.b64decode(b)
+                p = Picture(blob)
+                if p.data:
+                    return bytes(p.data), p.mime or 'image/jpeg'
+            except Exception:
+                continue
         return None, ''
     if fmt == 'm4a':
         covr = audio.get('covr') or []
@@ -169,7 +162,7 @@ def read_quality(audio, ext: str) -> dict:
     sample_rate = getattr(info, 'sample_rate', 0) or 0
     length = getattr(info, 'length', 0) or 0
     if bitrate:
-        bitrate = int(bitrate / 1000)  # kbps
+        bitrate = int(bitrate / 1000)
     lossless = ext in ('.flac', '.wav', '.ape')
     return {
         'duration': round(float(length), 1) if length else 0,
@@ -180,19 +173,17 @@ def read_quality(audio, ext: str) -> dict:
 
 
 def quality_score(audio, ext: str) -> int:
-    """组内优选打分：无损 > 高码率 > 低码率，采样率 / 时长为辅。"""
     q = read_quality(audio, ext)
     score = 0
     score += q['bitrate']
     score += q['sample_rate'] / 1000
     score += q['duration'] / 10
     if q['lossless']:
-        score += 320  # 无损保底加权
+        score += 320
     return int(score)
 
 
 def inspect_track(path: str) -> dict:
-    """读取单首曲目并生成分析报告（不写盘）。"""
     report = {'path': path, 'filename': os.path.basename(path)}
     try:
         report['size'] = os.path.getsize(path)
@@ -243,10 +234,6 @@ def inspect_track(path: str) -> dict:
     return report
 
 
-# ---------------------------------------------------------------------------
-# 外部资源（同目录 .lrc / 封面图）
-# ---------------------------------------------------------------------------
-
 def _read_lrc_file(lrc_path: str) -> str:
     for enc in ('utf-8', 'utf-8-sig', 'gb18030', 'gbk'):
         try:
@@ -258,7 +245,6 @@ def _read_lrc_file(lrc_path: str) -> str:
 
 
 def find_external_lrc(audio_path: str) -> str:
-    """同目录同名 .lrc；返回规范化后的歌词，找不到返回 ''。"""
     base = os.path.splitext(audio_path)[0]
     for ext in ('.lrc', '.LRC'):
         candidate = base + ext
@@ -268,7 +254,6 @@ def find_external_lrc(audio_path: str) -> str:
 
 
 def find_external_cover(audio_path: str):
-    """同目录封面图：优先同名图片，其次常见封面文件名。返回 (bytes, mime)。"""
     base_dir = os.path.dirname(audio_path)
     base = os.path.splitext(os.path.basename(audio_path))[0]
     candidates = []
@@ -288,10 +273,6 @@ def find_external_cover(audio_path: str):
                 continue
     return None, ''
 
-
-# ---------------------------------------------------------------------------
-# 写回
-# ---------------------------------------------------------------------------
 
 def _ensure_mp3_tags(audio):
     if audio.tags is None:
@@ -316,56 +297,47 @@ def write_lyric(audio, fmt: str, lyric: str):
         audio['LYRICS'] = [lyric]
 
 
-def write_cover(audio, fmt: str, data: bytes, mime: str):
+def write_cover(audio, fmt: str, data: bytes, mime: str) -> bool:
     if not data:
-        return
+        return False
     if fmt == 'mp3':
         tags = _ensure_mp3_tags(audio)
         for old in tags.getall('APIC'):
             tags.delall(old.FrameID)
         tags.add(APIC(encoding=3, mime=mime, type=3, desc='', data=data))
+        return True
     elif fmt == 'flac':
         audio.clear_pictures()
-        audio.add_picture(Picture(type=3, mime=mime, desc='', data=data))
+        pic = Picture()
+        pic.type = 3
+        pic.mime = mime
+        pic.desc = ''
+        pic.data = data
+        audio.add_picture(pic)
+        return True
     elif fmt == 'm4a':
+        if mime not in ('image/png', 'image/jpeg'):
+            return False
         audio['covr'] = [MP4Cover(data, imageformat=(
             MP4Cover.FORMAT_PNG if mime == 'image/png' else MP4Cover.FORMAT_JPEG))]
+        return True
     elif fmt == 'ogg':
-        pass  # Vorbis 原生不内嵌封面
+        pic = Picture()
+        pic.type = 3
+        pic.mime = mime
+        pic.desc = ''
+        pic.data = data
+        blob = pic.write()
+        audio['metadata_block_picture'] = [base64.b64encode(blob).decode()]
+        return True
+    return False
 
 
-# ---------------------------------------------------------------------------
-# 删除（备份到回收站目录 / 物理删除）
-# ---------------------------------------------------------------------------
-
-def _unique_dest(dest: str) -> str:
-    """同名文件追加 `~序号` 后缀，避免覆盖。"""
-    if not os.path.exists(dest):
-        return dest
-    base, ext = os.path.splitext(dest)
-    i = 1
-    while True:
-        candidate = f"{base}~{i}{ext}"
-        if not os.path.exists(candidate):
-            return candidate
-        i += 1
-
-
-def delete_track(path: str, backup: bool, trash_dir: str):
-    """删除单首曲目。
-
-    - backup=True：移动到 ``trash_dir``（回收站目录，可恢复）；
-    - backup=False：物理删除。
-    返回 ``(action, error)``，action ∈ trashed / deleted / failed / missing。
-    """
+def delete_track(path: str):
+    """删除单首曲目（物理删除，不进回收站）。返回 (action, error)。"""
     if not os.path.isfile(path):
         return 'missing', '文件不存在'
     try:
-        if backup:
-            os.makedirs(trash_dir, exist_ok=True)
-            dest = _unique_dest(os.path.join(trash_dir, os.path.basename(path)))
-            shutil.move(path, dest)
-            return 'trashed', ''
         os.remove(path)
         return 'deleted', ''
     except OSError as exc:
