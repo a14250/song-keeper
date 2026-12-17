@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-# PyInstaller 冻结配置（Windows 一键打包）。在工程目录下执行：
+# PyInstaller 冻结配置（Windows 一键打包，onefile 单体）。在工程目录下执行：
 #   pyinstaller song-keeper.spec --noconfirm
 import os
 from PyInstaller.utils.hooks import collect_submodules
@@ -27,8 +27,8 @@ a = Analysis(
 pyz = PYZ(a.pure)
 
 exe = EXE(
-    pyz, a.scripts, [],
-    exclude_binaries=True,
+    pyz, a.scripts, a.binaries, a.datas,
+    exclude_binaries=False,
     name='歌曲优选',
     debug=False,
     bootloader_ignore_signals=False,
@@ -36,10 +36,4 @@ exe = EXE(
     upx=True,
     console=True,
     disable_windowed_traceback=False,
-)
-
-coll = COLLECT(
-    exe, a.binaries, a.datas,
-    strip=False, upx=True, upx_exclude=[],
-    name='song-keeper',
 )

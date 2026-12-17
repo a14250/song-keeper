@@ -6,5 +6,5 @@ pip install -r requirements.txt pyinstaller
 echo === 冻结 EXE ===
 pyinstaller song-keeper.spec --noconfirm
 echo.
-echo 完成：产物在 dist\song-keeper\ 目录，运行「歌曲优选.exe」
+echo 完成：产物为 dist\歌曲优选.exe（onefile 单体），双击即可运行
 pause
