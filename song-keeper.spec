@@ -8,8 +8,12 @@ PROJ = os.path.abspath('.')
 
 hidden = (collect_submodules('mutagen')
           + collect_submodules('musicdl')
-          + ['tkinter', 'tkinter.filedialog', 'tkinter.ttk'])
-datas = [(os.path.join(PROJ, 'static'), 'static')]
+          + collect_submodules('bs4')
+          + collect_submodules('lxml'))
+datas = [
+    (os.path.join(PROJ, 'static'), 'static'),
+    (os.path.join(PROJ, 'tools', 'pickfolder.ps1'), 'tools'),
+]
 
 a = Analysis(
     [os.path.join(PROJ, 'app.py')],
@@ -20,7 +24,9 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=['matplotlib', 'numpy', 'pandas'],
+    excludes=['matplotlib', 'numpy', 'pandas', 'scipy', 'sklearn', 'torch',
+              'av', 'ctranslate2', 'whisper', 'librosa', 'onnx', 'soundfile',
+              'moviepy', 'PIL', 'pillow'],
     noarchive=False,
     optimize=0,
 )
@@ -29,7 +35,7 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, a.binaries, a.datas,
     exclude_binaries=False,
-    name='歌曲优选',
+    name='音乐标签优选',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
