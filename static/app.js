@@ -3,15 +3,16 @@ const state = {
   tracks: [],
   groups: [],
   stats: {},
-  selected: new Set(),
+  selected: {},
   filter: 'all',
   query: '',
   sort: 'title',
-  current: null,       // 抽屉当前曲目 path
+  current: null,
+  tasks: [],
+  collapsed: new Set(),
   pollTimer: null,
 };
 
-// 与后端 lyric_norm.FIXABLE_ISSUES 对齐：视为「需要修复」的问题标签
 const FIXABLE_ISSUES = new Set([
   'wrapped_list', 'literal_escape', 'placeholder',
   'no_lyric', 'plain_text', 'blank_heavy', 'read_error',
@@ -19,7 +20,7 @@ const FIXABLE_ISSUES = new Set([
 
 const ISSUE_META = {
   wrapped_list:    { cls: 'warn', label: '列表包裹需拆解' },
-  literal_escape:  { cls: 'warn', label: '换行写成字面 \\n' },
+  literal_escape:  { cls: 'warn', label: '换行写成字面 \n' },
   placeholder:     { cls: 'bad',  label: '歌词空占位' },
   no_lyric:        { cls: 'bad',  label: '未内嵌歌词' },
   instrumental:    { cls: 'cover',label: '纯音乐' },
@@ -53,12 +54,17 @@ function escapeHtml(s) {
   }[c]));
 }
 
-function toast(msg) {
+function toast(msg, duration = 2200) {
   const t = $('toast');
   t.textContent = msg;
   t.classList.remove('hidden');
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => t.classList.add('hidden'), 2200);
+  toast._t = setTimeout(() => t.classList.add('hidden'), duration);
+}
+
+function lockBody(lock) {
+  document.body.classList.toggle('modal-open', lock);
+  document.documentElement.classList.toggle('modal-open', lock);
 }
 
 /* ============ 扫描 ============ */
@@ -66,7 +72,6 @@ async function scanFolder() {
   const folder = $('folder-input').value.trim();
   if (!folder) { toast('请先选择歌曲文件夹'); return; }
   $('btn-scan').disabled = true;
-  setPanelRunning('正在扫描…');
   try {
     const resp = await fetch('/api/scan', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -76,24 +81,126 @@ async function scanFolder() {
     state.tracks = data.tracks || [];
     state.groups = data.groups || [];
     state.stats = data.stats || {};
-    state.selected.clear();
+    state.selected = {};
     render();
+    pushHistory(folder);
     if (!state.tracks.length) toast('该文件夹内未找到可识别的音频');
   } catch (e) {
     toast('扫描失败：' + e.message);
   } finally {
     $('btn-scan').disabled = false;
-    hidePanelIfIdle();
   }
 }
 
-async function pickFolder() {
+function pickFolder() {
+  if (window.SkBridge && typeof window.SkBridge.pickFolder === 'function') {
+    window.SkBridge.pickFolder();
+    return;
+  }
+  pickFolderFromServer();
+}
+
+async function pickFolderFromServer() {
   try {
     const resp = await fetch('/api/pick-folder', { method: 'POST' });
     const data = await resp.json();
     if (data.folder) { $('folder-input').value = data.folder; scanFolder(); }
     else if (data.error) toast('目录选择器不可用：' + data.error);
   } catch (e) { toast('打开目录选择失败：' + e.message); }
+}
+
+window.skFolderPicked = function (path) {
+  if (!path) return;
+  $('folder-input').value = path;
+  pushHistory(path);
+  scanFolder();
+};
+window.skFolderPickError = function (msg) { toast(msg || '目录选择失败'); };
+window.skFolderPickCancel = function () { };
+
+function storageAccessGranted() {
+  if (window.SkBridge && typeof window.SkBridge.hasAllFilesAccess === 'function') {
+    try { return window.SkBridge.hasAllFilesAccess(); } catch (e) { return true; }
+  }
+  return true;
+}
+function warnIfNoStorage() {
+  if (!storageAccessGranted()) {
+    toast('未授予所有文件访问，修复/删除可能失败，请在系统设置中开启');
+    return false;
+  }
+  return true;
+}
+
+/* ============ 目录历史 ============ */
+const HISTORY_KEY = 'sk_folder_history';
+const HISTORY_MAX = 20;
+
+function getHistory() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+    return Array.isArray(raw) ? raw.filter(x => typeof x === 'string' && x.trim()) : [];
+  } catch { return []; }
+}
+function setHistory(list) {
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, HISTORY_MAX)));
+}
+function pushHistory(folder) {
+  const f = (folder || '').trim();
+  if (!f) return;
+  setHistory([f, ...getHistory().filter(x => x !== f)]);
+}
+function renderHistory() {
+  const box = $('folder-history');
+  const list = getHistory();
+  const cur = $('folder-input').value.trim();
+  if (!list.length) { box.classList.add('hidden'); return; }
+  let html = '<div class="history-head"><span>最近目录</span>' +
+    '<button id="history-clear" class="history-clear" type="button">清除历史</button></div>';
+  for (const p of list) {
+    const active = p === cur ? ' active' : '';
+    html += `<div class="history-item${active}" data-path="${escapeHtml(p)}">
+      <span class="history-path" title="${escapeHtml(p)}">${escapeHtml(p)}</span>
+      <button class="history-del" data-path="${escapeHtml(p)}" title="移除该目录" type="button">×</button>
+    </div>`;
+  }
+  box.innerHTML = html;
+  box.classList.remove('hidden');
+}
+function hideHistory() { $('folder-history').classList.add('hidden'); }
+
+function bindHistory() {
+  const input = $('folder-input');
+  const wrap = document.querySelector('.folder-wrap');
+  input.addEventListener('focus', renderHistory);
+  input.addEventListener('click', renderHistory);
+  document.addEventListener('mousedown', (e) => {
+    if (wrap && !wrap.contains(e.target)) hideHistory();
+  });
+  $('folder-history').addEventListener('click', (e) => {
+    const clearBtn = e.target.closest('#history-clear');
+    if (clearBtn) {
+      setHistory([]);
+      renderHistory();
+      return;
+    }
+    const del = e.target.closest('.history-del');
+    const item = e.target.closest('.history-item');
+    if (del && item) {
+      const p = item.dataset.path;
+      setHistory(getHistory().filter(x => x !== p));
+      if (input.value.trim() === p) input.value = '';
+      renderHistory();
+      return;
+    }
+    if (item) {
+      input.value = item.dataset.path;
+      hideHistory();
+      scanFolder();
+    }
+  });
+  const h = getHistory();
+  if (h.length && !input.value.trim()) input.value = h[0];
 }
 
 /* ============ 过滤 / 排序 ============ */
@@ -212,7 +319,6 @@ function lyricFormatChip(t) {
 }
 
 function groupVisible(list) {
-  // 按重复组聚合：同一首歌的多个版本归在一组，最佳版本排前
   const map = new Map();
   list.forEach(t => {
     const gid = t.group_id == null ? `u-${t.path}` : t.group_id;
@@ -238,24 +344,35 @@ function renderList() {
 function groupHtml(members) {
   const best = members[0];
   const dup = members.length > 1;
-  const head = dup ? `
+  if (!dup) return `<div class="dup-group">${members.map(rowHtml).join('')}</div>`;
+
+  const rejects = members.filter(m => !m.is_best);
+  const gid = best.group_id != null ? String(best.group_id) : best.path;
+  const allChecked = rejects.length > 0 && rejects.every(r => isSelected(r.path));
+  const head = `
     <div class="dup-group-head">
+      <label class="group-check">
+        <input type="checkbox" class="group-check-box" data-group="${escapeHtml(gid)}" ${allChecked ? 'checked' : ''} ${rejects.length ? '' : 'disabled'}>
+        <span>全选本组次品</span>
+      </label>
       <div class="dup-group-title">${escapeHtml(best.title)}</div>
       <div class="dup-group-meta">${escapeHtml(best.artist || '未知艺人')} · ${members.length} 个版本</div>
       <span class="group-badge">重复组</span>
-    </div>` : '';
-  return `<div class="dup-group">${head}${members.map(rowHtml).join('')}</div>`;
+    </div>`;
+  return `<div class="dup-group" data-group="${escapeHtml(gid)}">${head}${members.map(rowHtml).join('')}</div>`;
 }
 
 function rowHtml(t) {
-  const checked = state.selected.has(t.path) ? 'checked' : '';
+  const checked = isSelected(t.path) ? 'checked' : '';
+  const isDupBest = (t.group_size || 1) > 1 && t.is_best;
+  const cbDisabled = isDupBest ? 'disabled' : '';
   const tags = [];
   if (t.is_best) tags.push(`<span class="tag best">最佳版本</span>`);
   if ((t.group_size || 1) > 1 && !t.is_best) tags.push(`<span class="tag duplicate">重复</span>`);
 
   return `
-  <div class="track-row ${t.is_best ? 'best' : ''} ${state.selected.has(t.path) ? 'selected' : ''}" data-path="${escapeHtml(t.path)}">
-    <input type="checkbox" class="track-check" data-path="${escapeHtml(t.path)}" ${checked}>
+  <div class="track-row ${t.is_best ? 'best' : ''} ${isSelected(t.path) ? 'selected' : ''}" data-path="${escapeHtml(t.path)}">
+    <input type="checkbox" class="track-check" data-path="${escapeHtml(t.path)}" ${checked} ${cbDisabled}>
     <div class="track-cover">♪</div>
     <div class="track-main">
       <div class="track-title">${escapeHtml(t.title)}</div>
@@ -286,36 +403,57 @@ function bindRowEvents() {
       toggleSelect(cb.dataset.path, cb.checked);
     });
   });
+
+  document.querySelectorAll('.group-check-box').forEach(cb => {
+    cb.addEventListener('change', () => {
+      const gid = cb.dataset.group;
+      const rejects = state.tracks.filter(t =>
+        (t.group_id != null ? String(t.group_id) : t.path) === gid && !t.is_best);
+      rejects.forEach(r => cb.checked ? selSet().add(r.path) : selSet().delete(r.path));
+      renderList(); renderSelected();
+    });
+  });
 }
 
 /* ============ 选择 ============ */
+function selSet() {
+  const key = state.filter;
+  if (!state.selected[key]) state.selected[key] = new Set();
+  return state.selected[key];
+}
+function isSelected(path) { return selSet().has(path); }
+
 function toggleSelect(path, on) {
-  if (on) state.selected.add(path); else state.selected.delete(path);
+  on ? selSet().add(path) : selSet().delete(path);
   renderList();
   renderSelected();
 }
 
 function renderSelected() {
   const vis = getVisible();
-  const n = state.selected.size;
+  const n = selSet().size;
   $('selected-count').textContent = n ? `已选 ${n} 首` : '未选择';
-  $('check-all').checked = vis.length > 0 && vis.every(t => state.selected.has(t.path));
+  const selectable = vis.filter(t => (t.group_size || 1) > 1 ? !t.is_best : true);
+  $('check-all').checked = selectable.length > 0 && selectable.every(t => isSelected(t.path));
 }
 
 function toggleAll(on) {
-  // 全选仅作用于当前筛选 / 搜索后可见的列表
-  getVisible().forEach(t => on ? state.selected.add(t.path) : state.selected.delete(t.path));
+  getVisible().forEach(t => {
+    if ((t.group_size || 1) > 1 && t.is_best) { selSet().delete(t.path); return; }
+    on ? selSet().add(t.path) : selSet().delete(t.path);
+  });
   renderList();
   renderSelected();
 }
 
 /* ============ 批量修复 ============ */
 function collectPaths() {
-  return [...state.selected];
+  return [...selSet()];
 }
 
 async function runFix(paths, options) {
   if (!paths.length) { toast('请先勾选要处理的曲目'); return false; }
+  if (!warnIfNoStorage()) return false;
   try {
     const resp = await fetch('/api/fix', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -349,71 +487,191 @@ function batchEmbedCover() {
   });
 }
 
-/* ============ 批量删除（二次确认） ============ */
-let pendingDelete = [];
+function collectTimelinePaths() {
+  const base = selSet().size ? [...selSet()] : getVisible().map(t => t.path);
+  const byPath = Object.fromEntries(state.tracks.map(t => [t.path, t]));
+  return base.filter(p => {
+    const t = byPath[p];
+    return t && t.has_lyric && !t.has_timestamp;
+  });
+}
 
-function openDeleteConfirm(paths) {
-  pendingDelete = [...paths];
-  if (!pendingDelete.length) { toast('请先勾选要删除的曲目'); return; }
-  $('confirm-title').textContent = pendingDelete.length > 1
-    ? `确认删除 ${pendingDelete.length} 首歌曲？` : '确认删除这首歌曲？';
-  $('confirm-desc').textContent = '删除后将从列表移除；勾选备份可先移入回收站目录，避免误删。';
-  $('confirm-list').innerHTML = pendingDelete.map(p => {
+function batchTimeline() {
+  const paths = collectTimelinePaths();
+  if (!paths.length) { toast('没有需要补时间轴的曲目'); return; }
+  runFix(paths, {
+    fix_lyric: true,
+    use_lrc: $('opt-lrc').checked,
+    embed_cover: false,
+    backup_fill: $('opt-backup').checked,
+    timeline: true,
+  });
+}
+
+/* ============ 一键修复 ============ */
+let pendingAutofixPaths = [];
+
+function planGroup(title, items) {
+  if (!items || !items.length) return '';
+  const rows = items.map(x => {
+    const head = escapeHtml(x.title || shortName(x.path));
+    const sub = x.artist ? ` · ${escapeHtml(x.artist)}` : '';
+    return `<li class="confirm-item">${head}${sub}</li>`;
+  }).join('');
+  return `<div class="plan-group"><div class="plan-group-title">${title} · ${items.length}</div><ul class="confirm-list plan-list">${rows}</ul></div>`;
+}
+
+async function openAutofix() {
+  const folder = $('folder-input').value.trim();
+  if (!folder) { toast('请先选择歌曲文件夹'); return; }
+  const paths = collectPaths();
+  if (!paths.length) { toast('请先勾选要一键修复的曲目'); return; }
+  pendingAutofixPaths = paths;
+  try {
+    const resp = await fetch('/api/autofix/plan', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folder, paths }),
+    });
+    const plan = await resp.json();
+    if (plan.error) { toast(plan.error); return; }
+    const c = plan.counts || {};
+    const total = (c.cover || 0) + (c.lyric || 0) + (c.dup || 0);
+    $('autofix-plan').innerHTML = total
+      ? planGroup('内嵌封面', plan.cover) + planGroup('修复歌词', plan.lyric) + planGroup('去重清理', plan.dup)
+      : '<p class="confirm-desc">所选曲目没有需要修复或去重的问题。</p>';
+    $('autofix-mask').classList.remove('hidden');
+    $('autofix-dialog').classList.remove('hidden');
+    lockBody(true);
+  } catch (e) { toast('获取修复计划失败：' + e.message); }
+}
+
+function closeAutofix() {
+  $('autofix-mask').classList.add('hidden');
+  $('autofix-dialog').classList.add('hidden');
+  lockBody(false);
+}
+
+async function confirmAutofix() {
+  const folder = $('folder-input').value.trim();
+  const paths = pendingAutofixPaths;
+  const options = {
+    fix_lyric: true, embed_cover: true,
+    use_lrc: $('opt-lrc').checked, backup_fill: $('opt-backup').checked,
+  };
+  closeAutofix();
+  if (!folder || !paths.length) { toast('请先勾选要一键修复的曲目'); return; }
+  if (!warnIfNoStorage()) return;
+  try {
+    const resp = await fetch('/api/autofix', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folder, paths, options }),
+    });
+    const data = await resp.json();
+    if (!data.started) { toast(data.error || '未启动'); return; }
+    startPoll();
+  } catch (e) { toast('一键修复启动失败：' + e.message); }
+}
+
+/* ============ 批量删除 / 去重 ============ */
+let pendingDelete = { paths: [], mode: 'delete' };
+
+function openDeleteConfirm(paths, mode = 'delete') {
+  pendingDelete = { paths: [...paths], mode };
+  if (!pendingDelete.paths.length) {
+    toast(mode === 'dedup' ? '没有可清理的重复冗余副本' : '请先勾选要删除的曲目');
+    return;
+  }
+  const n = pendingDelete.paths.length;
+  if (mode === 'dedup') {
+    $('confirm-title').textContent = `确认去重清理 ${n} 个冗余副本？`;
+    $('confirm-desc').textContent = '每组将保留最佳版本，其余冗余副本将被直接删除。';
+  } else {
+    $('confirm-title').textContent = n > 1 ? `确认删除 ${n} 首歌曲？` : '确认删除这首歌曲？';
+    $('confirm-desc').textContent = '删除后将从列表移除，且无法恢复。';
+  }
+  $('confirm-list').innerHTML = pendingDelete.paths.map(p => {
     const t = state.tracks.find(x => x.path === p);
     const name = t ? `${t.title} · ${t.artist || '未知艺人'}` : p;
     return `<li class="confirm-item">${escapeHtml(name)}</li>`;
   }).join('');
-  $('confirm-backup').checked = true;
   $('confirm-mask').classList.remove('hidden');
   $('confirm-dialog').classList.remove('hidden');
+  lockBody(true);
 }
 
 function closeDeleteConfirm() {
-  pendingDelete = [];
+  pendingDelete = { paths: [], mode: 'delete' };
   $('confirm-mask').classList.add('hidden');
   $('confirm-dialog').classList.add('hidden');
+  lockBody(false);
 }
 
 async function confirmDelete() {
-  const backup = $('confirm-backup').checked;
-  const paths = pendingDelete;
+  const { paths, mode } = pendingDelete;
   closeDeleteConfirm();
   if (!paths.length) return;
+  if (!warnIfNoStorage()) return;
   try {
-    const resp = await fetch('/api/delete', {
+    const url = mode === 'dedup' ? '/api/dedup' : '/api/delete';
+    const resp = await fetch(url, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ folder: $('folder-input').value.trim(), paths, backup }),
+      body: JSON.stringify({ folder: $('folder-input').value.trim(), paths }),
     });
     const data = await resp.json();
     if (!data.started) { toast(data.error || '未启动'); return; }
     startPoll();
   } catch (e) {
-    toast('删除请求失败：' + e.message);
+    toast('请求失败：' + e.message);
   }
 }
 
-function batchDelete() { openDeleteConfirm(collectPaths()); }
+function batchDelete() { openDeleteConfirm(collectPaths(), 'delete'); }
 
-function sheetDelete() { if (state.current) openDeleteConfirm([state.current]); }
-
-/* ============ 进度轮询 ============ */
-function setPanelRunning(label) {
-  $('progress-panel').classList.remove('hidden');
-  $('progress-label').textContent = label;
-  $('progress-spinner').classList.remove('hidden');
+function batchDedup() {
+  const dup = getVisible().filter(t => (t.group_size || 1) > 1 && !t.is_best);
+  openDeleteConfirm(dup.map(t => t.path), 'dedup');
 }
 
+function sheetDelete() { if (state.current) openDeleteConfirm([state.current], 'delete'); }
+
+async function diagOnline() {
+  try {
+    const resp = await fetch('/api/diag/online', { method: 'POST' });
+    const data = await resp.json();
+    const info = data.info || {};
+    const lines = [`网络自检（Python ${info.python || '?'}）`];
+    lines.push(`证书：${info.ca_exists ? '已就绪' : '缺失/不可读'}`);
+    (info.probes || []).forEach(p => {
+      lines.push(`${p.source}：${p.ok ? p.detail : '✕ ' + p.detail}`);
+    });
+    const f = info.fetch || {};
+    if (f.error) {
+      lines.push(`实测抓取：✕ ${f.error}`);
+    } else {
+      lines.push(`实测抓取：歌词 ${f.lyric_len || 0} 字 · 封面 ${f.cover_bytes || 0}B（${f.source || '—'}${f.cover_mime ? ' · ' + f.cover_mime : ''}）`);
+      if (f.search_fail) lines.push(`检索异常：${f.search_fail}`);
+      if (f.cover_fail) lines.push(`封面异常：${f.cover_fail}`);
+      if (f.cover_url) lines.push(`封面地址：${f.cover_url}`);
+    }
+    toast(lines.join('\n'), 6000);
+  } catch (e) {
+    toast('自检请求失败：' + e.message);
+  }
+}
+
+/* ============ 多任务面板 ============ */
 function startPoll() {
   if (state.pollTimer) clearTimeout(state.pollTimer);
   const tick = async () => {
     const resp = await fetch('/api/progress');
-    const p = await resp.json();
-    renderProgress(p);
-    if (p.running) {
+    const data = await resp.json();
+    state.tasks = data.tasks || [];
+    renderTasks();
+    const active = state.tasks.some(t => t.status === 'running' || t.status === 'paused');
+    if (active) {
       state.pollTimer = setTimeout(tick, 600);
     } else {
       state.pollTimer = null;
-      summarizeResults(p.results || []);
       rescanSilently();
     }
   };
@@ -433,39 +691,173 @@ async function rescanSilently() {
     state.groups = d.groups || [];
     state.stats = d.stats || {};
     render();
-  } catch (e) { /* 静默：列表保留旧状态 */ }
+  } catch (e) { }
 }
 
-function renderProgress(p) {
-  $('progress-panel').classList.remove('hidden');
-  $('progress-done').textContent = p.done;
-  $('progress-total').textContent = p.total;
-  const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
-  $('progress-bar').style.width = pct + '%';
-  $('progress-current').textContent = p.running ? shortName(p.current) : '';
-  $('progress-label').textContent = p.running ? '正在处理…' : '处理完成';
-  $('progress-spinner').classList.toggle('hidden', !p.running);
-}
-
-function summarizeResults(results) {
-  const ACTIONS_OK = new Set(['lyric_fixed', 'lrc', 'cover_from_file', 'lyric_backup', 'cover_backup', 'trashed', 'deleted']);
+function taskSummary(results) {
+  const ACTIONS_OK = new Set(['lyric_fixed', 'lrc', 'cover_from_file', 'lyric_backup', 'cover_backup', 'deleted']);
+  const FAIL_ACTS = ['failed', 'backup_failed', 'missing', 'cover_failed', 'cover_unsupported', 'lyric_missing'];
   let ok = 0, backup = 0, fail = 0;
-  results.forEach(r => {
+  (results || []).forEach(r => {
     const acts = r.actions || [];
-    if (acts.includes('failed') || acts.includes('backup_failed') || acts.includes('missing')) { fail++; return; }
+    if (acts.some(a => FAIL_ACTS.includes(a))) { fail++; return; }
     if (acts.includes('lyric_backup') || acts.includes('cover_backup')) backup++;
     if (acts.some(a => ACTIONS_OK.has(a))) ok++;
   });
-  const box = $('progress-summary');
-  box.classList.remove('hidden');
-  box.innerHTML = `
-    <span class="summary-chip ok">成功 ${ok}</span>
-    ${backup ? `<span class="summary-chip backup">在线补全 ${backup}</span>` : ''}
-    ${fail ? `<span class="summary-chip fail">失败 ${fail}</span>` : ''}`;
+  return { ok, backup, fail };
 }
 
-function hidePanelIfIdle() {
-  if (!state.pollTimer) $('progress-panel').classList.add('hidden');
+function statusLabel(t) {
+  switch (t.status) {
+    case 'running': return '进行中';
+    case 'paused': return '已暂停';
+    case 'interrupted': return '已中断 · 可继续';
+    case 'stopped': return '已终止';
+    default: return '已完成';
+  }
+}
+
+function renderTasks() {
+  const panel = $('task-panel');
+  if (!state.tasks.length) { panel.classList.add('hidden'); panel.innerHTML = ''; return; }
+  panel.classList.remove('hidden');
+
+  const finished = state.tasks.filter(t => t.status === 'done' || t.status === 'stopped');
+  const bar = finished.length
+    ? `<div class="task-panel-bar">
+         <span class="task-panel-title">任务记录</span>
+         <button id="btn-clear-done" class="mini-btn">清空已完成 (${finished.length})</button>
+       </div>`
+    : '';
+  panel.innerHTML = bar + state.tasks.map(taskCardHtml).join('');
+
+  panel.querySelectorAll('.task-actions button').forEach(btn => {
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      const tid = btn.dataset.tid;
+      if (!tid) { toast('任务标识缺失，请刷新后重试'); return; }
+      controlTask(tid, btn.dataset.act);
+    });
+  });
+  panel.querySelectorAll('.task-head[data-toggle]').forEach(head => {
+    head.addEventListener('click', () => {
+      const tid = head.dataset.toggle;
+      state.collapsed.has(tid) ? state.collapsed.delete(tid) : state.collapsed.add(tid);
+      renderTasks();
+    });
+  });
+  panel.querySelectorAll('[data-del]').forEach(btn => {
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      deleteTask(btn.dataset.del);
+    });
+  });
+  const clearBtn = $('btn-clear-done');
+  if (clearBtn) clearBtn.addEventListener('click', clearDoneTasks);
+}
+
+function taskCardHtml(t) {
+  const pct = t.total ? Math.round((t.done / t.total) * 100) : 0;
+  const sum = taskSummary(t.results);
+  const running = t.status === 'running';
+  const paused = t.status === 'paused';
+  const interrupted = t.status === 'interrupted';
+  const finished = t.status === 'done' || t.status === 'stopped';
+  const collapsed = finished && state.collapsed.has(t.id);
+  const stage = t.stage ? `<span class="task-stage">${escapeHtml(t.stage)}</span>` : '';
+
+  const chips = `
+    <div class="task-summary">
+      ${sum.ok ? `<span class="summary-chip ok">成功 ${sum.ok}</span>` : ''}
+      ${sum.backup ? `<span class="summary-chip backup">在线补全 ${sum.backup}</span>` : ''}
+      ${sum.fail ? `<span class="summary-chip fail">失败 ${sum.fail}</span>` : ''}
+    </div>`;
+
+  const FAIL_ACTS = ['failed', 'backup_failed', 'missing', 'cover_failed', 'cover_unsupported', 'lyric_missing'];
+  const fails = (t.results || []).filter(r => (r.actions || []).some(a => FAIL_ACTS.includes(a)));
+  const failHtml = fails.length ? `
+    <div class="task-fails">
+      ${fails.slice(0, 5).map(r => {
+        const msg = (r.error || r.cover_fail || '').split('\n')[0] || (r.actions || []).join('、');
+        return `<div class="task-fail-item"><span class="task-fail-name">${escapeHtml(shortName(r.path))}</span><span class="task-fail-msg">${escapeHtml(msg)}</span></div>`;
+      }).join('')}
+      ${fails.length > 5 ? `<div class="task-fail-more">…共 ${fails.length} 首失败</div>` : ''}
+    </div>` : '';
+
+  let actions = '';
+  if (running) actions = `<button class="mini-btn" data-tid="${escapeHtml(t.id)}" data-act="pause">暂停</button><button class="mini-btn danger" data-tid="${escapeHtml(t.id)}" data-act="stop">终止</button>`;
+  else if (paused) actions = `<button class="mini-btn" data-tid="${escapeHtml(t.id)}" data-act="resume">继续</button><button class="mini-btn danger" data-tid="${escapeHtml(t.id)}" data-act="stop">终止</button>`;
+  else if (interrupted) actions = `<button class="mini-btn" data-tid="${escapeHtml(t.id)}" data-act="resume">继续</button><button class="mini-btn danger" data-tid="${escapeHtml(t.id)}" data-act="stop">终止</button>`;
+
+  const delBtn = (finished || interrupted)
+    ? `<button class="mini-btn danger" data-del="${escapeHtml(t.id)}" aria-label="删除记录">删除</button>` : '';
+  const arrow = finished ? `<span class="collapse-arrow ${collapsed ? 'closed' : ''}">▾</span>` : '';
+
+  return `
+  <div class="task-card ${t.status} ${collapsed ? 'collapsed' : ''}">
+    <div class="task-head" ${finished ? `data-toggle="${escapeHtml(t.id)}"` : ''}>
+      <div class="task-title">
+        <span class="spinner ${running ? '' : 'hidden'}"></span>
+        <span>${escapeHtml(t.name)}</span>${stage}
+        <span class="task-status">${statusLabel(t)}</span>
+      </div>
+      <div class="task-side">
+        <div class="task-count">${t.done} / ${t.total}</div>
+        ${delBtn}
+        ${arrow}
+      </div>
+    </div>
+    <div class="task-body">
+      ${running || paused || interrupted ? `<div class="task-current">${escapeHtml(shortName(t.current))}</div>` : ''}
+      <div class="task-track"><div class="task-bar" style="width:${pct}%"></div></div>
+      ${chips}
+      ${failHtml}
+    </div>
+    <div class="task-actions">${actions}</div>
+  </div>`;
+}
+
+async function controlTask(tid, act) {
+  try {
+    const resp = await fetch(`/api/task/${tid}/${act}`, { method: 'POST' });
+    const data = await resp.json();
+    if (!data.ok) { toast(data.error || '操作失败'); return; }
+    const t = state.tasks.find(x => x.id === tid);
+    if (act === 'pause') {
+      if (t) { t.paused = true; t.status = 'paused'; }
+      toast('已暂停，当前曲目处理完成后挂起');
+    } else if (act === 'resume') {
+      if (t) { t.paused = false; t.status = 'running'; }
+      toast('已继续');
+    } else if (act === 'stop') {
+      toast('正在终止，当前曲目处理完成后停止');
+    }
+    renderTasks();
+    startPoll();
+  } catch (e) { toast('任务控制失败：' + e.message); }
+}
+
+async function deleteTask(tid) {
+  try {
+    const resp = await fetch(`/api/task/${tid}/delete`, { method: 'POST' });
+    const data = await resp.json();
+    if (!data.ok) { toast(data.error || '删除失败'); return; }
+    state.collapsed.delete(tid);
+    startPoll();
+  } catch (e) { toast('删除记录失败：' + e.message); }
+}
+
+async function clearDoneTasks() {
+  try {
+    const resp = await fetch('/api/tasks/clear', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ all: false }),
+    });
+    const data = await resp.json();
+    if (!data.ok) { toast('清空失败'); return; }
+    state.collapsed.clear();
+    startPoll();
+  } catch (e) { toast('清空记录失败：' + e.message); }
 }
 
 function shortName(p) {
@@ -490,6 +882,7 @@ async function openSheet(path) {
     renderSheetMeta(t);
     $('sheet-mask').classList.remove('hidden');
     $('sheet').classList.remove('hidden');
+    lockBody(true);
   } catch (e) { toast('读取详情失败：' + e.message); }
 }
 
@@ -515,6 +908,7 @@ function closeSheet() {
   $('sheet-mask').classList.add('hidden');
   $('sheet').classList.add('hidden');
   state.current = null;
+  lockBody(false);
 }
 
 function sheetFixLyric() {
@@ -541,11 +935,34 @@ function sheetBackup() {
   }).then(ok => { if (ok) openSheet(state.current); });
 }
 
+function sheetPickCover() {
+  if (!state.current) return;
+  $('cover-file').click();
+}
+
+async function onCoverFileChange(e) {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file || !state.current) return;
+  const folder = $('folder-input').value.trim();
+  const fd = new FormData();
+  fd.append('path', state.current);
+  fd.append('folder', folder);
+  fd.append('file', file);
+  try {
+    const resp = await fetch('/api/cover/upload', { method: 'POST', body: fd });
+    const data = await resp.json();
+    if (data.ok) { toast('封面已嵌入'); openSheet(state.current); }
+    else toast('封面写入失败：' + (data.error || '未知错误'));
+  } catch (err) { toast('上传失败：' + err.message); }
+}
+
 /* ============ 事件绑定 ============ */
 function bind() {
   $('btn-scan').addEventListener('click', scanFolder);
   $('folder-input').addEventListener('keydown', e => { if (e.key === 'Enter') scanFolder(); });
   $('btn-browse').addEventListener('click', pickFolder);
+  bindHistory();
 
   $('check-all').addEventListener('change', e => toggleAll(e.target.checked));
   $('filters').addEventListener('click', e => {
@@ -565,26 +982,41 @@ function bind() {
   });
 
   $('btn-fix-lyric').addEventListener('click', batchFixLyric);
+  $('btn-timeline').addEventListener('click', batchTimeline);
   $('btn-embed-cover').addEventListener('click', batchEmbedCover);
+  $('btn-dedup').addEventListener('click', batchDedup);
   $('btn-delete').addEventListener('click', batchDelete);
+  $('btn-autofix').addEventListener('click', openAutofix);
+  $('btn-diag').addEventListener('click', diagOnline);
 
   $('sheet-close').addEventListener('click', closeSheet);
   $('sheet-mask').addEventListener('click', closeSheet);
   $('sheet-fix-lyric').addEventListener('click', sheetFixLyric);
   $('sheet-embed-cover').addEventListener('click', sheetEmbedCover);
   $('sheet-backup').addEventListener('click', sheetBackup);
+  $('sheet-pick-cover').addEventListener('click', sheetPickCover);
+  $('cover-file').addEventListener('change', onCoverFileChange);
   $('sheet-delete').addEventListener('click', sheetDelete);
 
   $('confirm-cancel').addEventListener('click', closeDeleteConfirm);
   $('confirm-mask').addEventListener('click', closeDeleteConfirm);
   $('confirm-ok').addEventListener('click', confirmDelete);
 
+  $('autofix-cancel').addEventListener('click', closeAutofix);
+  $('autofix-mask').addEventListener('click', closeAutofix);
+  $('autofix-ok').addEventListener('click', confirmAutofix);
+
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
-    if (!$('confirm-dialog').classList.contains('hidden')) closeDeleteConfirm();
+    if (!$('autofix-dialog').classList.contains('hidden')) closeAutofix();
+    else if (!$('confirm-dialog').classList.contains('hidden')) closeDeleteConfirm();
     else closeSheet();
   });
 }
+
+window.closeAutofix = closeAutofix;
+window.closeDeleteConfirm = closeDeleteConfirm;
+window.closeSheet = closeSheet;
 
 bind();
 render();
