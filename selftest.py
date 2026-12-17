@@ -9,7 +9,7 @@ import shutil
 import tempfile
 
 from mutagen.mp3 import MP3
-from mutagen.id3 import USLT
+from mutagen.id3 import USLT, TIT2, TPE1
 
 import tags
 import dedup
@@ -42,6 +42,18 @@ def strip_tags(path):
     a.save()
 
 
+def set_meta(path, title, artist):
+    """为副本写入独立的标题 / 艺人标签，避免三首同源副本被当成重复。"""
+    a = MP3(path)
+    if a.tags is None:
+        a.add_tags()
+    a.tags.delall('TIT2')
+    a.tags.add(TIT2(encoding=3, text=title))
+    a.tags.delall('TPE1')
+    a.tags.add(TPE1(encoding=3, text=artist))
+    a.save()
+
+
 def main():
     if not SRC or not os.path.isfile(SRC):
         print('跳过：未设置样例 MP3 环境变量 SK_TEST_MP3')
@@ -53,6 +65,9 @@ def main():
         for p in paths:
             shutil.copy(SRC, p)
             strip_tags(p)
+        set_meta(paths[0], '晴天', '周杰伦')
+        set_meta(paths[1], '晴天 (Live)', '周杰伦')
+        set_meta(paths[2], '稻香', '周杰伦')
         inject_bad_lyric(paths[0])  # A 注入字面 \n 坏歌词
 
         # ---- 扫描 + 分组 ----
@@ -78,9 +93,9 @@ def main():
         res = app._process_one(a['path'], {
             'fix_lyric': True, 'use_lrc': False, 'embed_cover': False, 'backup_fill': False,
         })
-        assert '\\n' not in res['lyric'], '修复后不应残留字面 \\n'
+        assert '\\n' not in res['lyric'], '修复后不应残留字面 \n'
         assert 'lyric_fixed' in res['actions']
-        print('✓ 本地歌词清洗：字面 \\n 已还原为换行')
+        print('✓ 本地歌词清洗：字面 \n 已还原为换行')
 
         # ---- 兜底桩：联网补全歌词 + 封面 ----
         def fake_fetch(title, artist, want_lyric=True, want_cover=True):
