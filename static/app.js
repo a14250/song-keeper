@@ -5,25 +5,44 @@ const state = {
   stats: {},
   selected: new Set(),
   filter: 'all',
+  query: '',
+  sort: 'title',
   current: null,       // 抽屉当前曲目 path
   pollTimer: null,
 };
 
+// 与后端 lyric_norm.FIXABLE_ISSUES 对齐：视为「需要修复」的问题标签
+const FIXABLE_ISSUES = new Set([
+  'wrapped_list', 'literal_escape', 'placeholder',
+  'no_lyric', 'plain_text', 'blank_heavy', 'read_error',
+]);
+
 const ISSUE_META = {
-  literal_escape: { cls: 'warn', label: '换行写成字面 \\n' },
-  placeholder:    { cls: 'bad',  label: '歌词空占位' },
-  no_lyric:       { cls: 'bad',  label: '未内嵌歌词' },
-  instrumental:   { cls: 'cover',label: '纯音乐' },
-  plain_text:     { cls: 'neutral', label: '纯文本歌词' },
-  blank_heavy:    { cls: 'warn', label: '空行重复' },
-  read_error:     { cls: 'bad',  label: '读取失败' },
+  wrapped_list:    { cls: 'warn', label: '列表包裹需拆解' },
+  literal_escape:  { cls: 'warn', label: '换行写成字面 \n' },
+  placeholder:     { cls: 'bad',  label: '歌词空占位' },
+  no_lyric:        { cls: 'bad',  label: '未内嵌歌词' },
+  instrumental:    { cls: 'cover',label: '纯音乐' },
+  plain_text:      { cls: 'neutral', label: '纯文本歌词' },
+  blank_heavy:     { cls: 'warn', label: '空行重复' },
+  read_error:      { cls: 'bad',  label: '读取失败' },
+};
+
+const LYRIC_FORMAT_META = {
+  lrc:           { cls: 'cover',   label: 'LRC 时间轴' },
+  plain:         { cls: 'neutral', label: '纯文本' },
+  empty:         { cls: 'bad',     label: '无歌词' },
+  instrumental:  { cls: 'cover',   label: '纯音乐' },
 };
 
 const FILTERS = [
-  { key: 'all', label: '全部' },
-  { key: 'duplicate', label: '重复' },
-  { key: 'no_lyric', label: '缺歌词' },
-  { key: 'no_cover', label: '缺封面' },
+  { key: 'all',         label: '全部' },
+  { key: 'problem',     label: '问题歌曲' },
+  { key: 'duplicate',   label: '重复' },
+  { key: 'no_lyric',    label: '缺歌词' },
+  { key: 'no_timestamp',label: '无时间轴' },
+  { key: 'no_cover',    label: '缺封面' },
+  { key: 'instrumental', label: '纯音乐' },
 ];
 
 const $ = (id) => document.getElementById(id);
@@ -77,6 +96,52 @@ async function pickFolder() {
   } catch (e) { toast('打开目录选择失败：' + e.message); }
 }
 
+/* ============ 过滤 / 排序 ============ */
+function isProblem(t) {
+  return (t.issues || []).some(i => FIXABLE_ISSUES.has(i));
+}
+
+function matchQuery(t) {
+  const q = state.query.trim().toLowerCase();
+  if (!q) return true;
+  return [t.title, t.artist, t.album, t.filename].some(v =>
+    String(v || '').toLowerCase().includes(q));
+}
+
+function matchFilter(t) {
+  switch (state.filter) {
+    case 'problem': return isProblem(t);
+    case 'duplicate': return (t.group_size || 1) > 1;
+    case 'no_lyric': return !t.has_lyric;
+    case 'no_timestamp': return t.has_lyric && !t.has_timestamp;
+    case 'no_cover': return !t.has_cover;
+    case 'instrumental': return (t.issues || []).includes('instrumental');
+    default: return true;
+  }
+}
+
+function issueCount(t) {
+  return (t.issues || []).filter(i => FIXABLE_ISSUES.has(i)).length;
+}
+
+function sorted(list) {
+  const arr = [...list];
+  const cmp = {
+    title:    (a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'zh-Hans-CN'),
+    artist:   (a, b) => String(a.artist || '').localeCompare(String(b.artist || ''), 'zh-Hans-CN'),
+    bitrate:  (a, b) => (b.bitrate || 0) - (a.bitrate || 0),
+    duration: (a, b) => (b.duration || 0) - (a.duration || 0),
+    size:     (a, b) => (b.size || 0) - (a.size || 0),
+    issues:   (a, b) => issueCount(b) - issueCount(a),
+  };
+  arr.sort(cmp[state.sort] || cmp.title);
+  return arr;
+}
+
+function getVisible() {
+  return sorted(state.tracks.filter(t => matchQuery(t) && matchFilter(t)));
+}
+
 /* ============ 渲染 ============ */
 function render() {
   renderStats();
@@ -91,9 +156,9 @@ function renderStats() {
     { num: s.total || 0, label: '扫描曲目', cls: '' },
     { num: s.duplicates || 0, label: '重复组', cls: 'c-orange' },
     { num: s.no_lyric || 0, label: '缺歌词', cls: 'c-red' },
+    { num: s.no_timestamp || 0, label: '无时间轴', cls: 'c-orange' },
     { num: s.no_cover || 0, label: '缺封面', cls: 'c-blue' },
-    { num: s.need_fix || 0, label: '需修复', cls: 'c-orange' },
-    { num: s.instrumental || 0, label: '纯音乐', cls: 'c-green' },
+    { num: s.need_fix || 0, label: '需修复', cls: 'c-green' },
   ];
   $('stats').innerHTML = cards.map(c => `
     <div class="stat-card">
@@ -108,15 +173,6 @@ function renderFilters() {
   `).join('');
 }
 
-function matchFilter(t) {
-  switch (state.filter) {
-    case 'duplicate': return (t.group_size || 1) > 1;
-    case 'no_lyric': return !t.has_lyric;
-    case 'no_cover': return !t.has_cover;
-    default: return true;
-  }
-}
-
 function fmtQuality(t) {
   const parts = [];
   if (t.format) parts.push(t.format.toUpperCase());
@@ -126,6 +182,20 @@ function fmtQuality(t) {
   return parts.join(' · ');
 }
 
+function fmtDuration(sec) {
+  if (!sec) return '--:--';
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function fmtSize(bytes) {
+  if (!bytes) return '';
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+}
+
 function issueChips(t) {
   return (t.issues || []).map(i => {
     const m = ISSUE_META[i] || { cls: 'neutral', label: i };
@@ -133,46 +203,42 @@ function issueChips(t) {
   }).join('');
 }
 
+function lyricFormatChip(t) {
+  const m = LYRIC_FORMAT_META[t.lyric_format] || LYRIC_FORMAT_META.empty;
+  let extra = '';
+  if (t.lyric_format === 'lrc') extra = `<span class="chip neutral">${t.time_lines || 0} 行</span>`;
+  else if (t.lyric_format === 'plain') extra = `<span class="chip neutral">${t.line_count || 0} 行</span>`;
+  return `<span class="chip ${m.cls}">${escapeHtml(m.label)}</span>${extra}`;
+}
+
 function renderList() {
-  const list = $('track-list');
-  const visible = state.tracks.filter(matchFilter);
+  const visible = getVisible();
+  const problemTracks = visible.filter(isProblem);
+
+  // 问题分区
+  const pSection = $('problem-section');
+  if (problemTracks.length) {
+    pSection.classList.remove('hidden');
+    $('problem-count').textContent = problemTracks.length;
+    $('problem-list').innerHTML = problemTracks.map(rowHtml).join('');
+  } else {
+    pSection.classList.add('hidden');
+    $('problem-list').innerHTML = '';
+  }
+
+  // 全量分区
+  $('all-count').textContent = visible.length;
+  $('all-sub').textContent = state.query ? `搜索「${state.query}」的结果` : '全部曲目';
+  $('track-list').innerHTML = visible.map(rowHtml).join('');
+
   $('empty').classList.toggle('hidden', state.tracks.length > 0);
 
-  if (!visible.length) { list.innerHTML = ''; return; }
-
-  // 按 group_id 分组
-  const byGroup = new Map();
-  visible.forEach(t => {
-    const g = byGroup.get(t.group_id);
-    if (g) g.push(t); else byGroup.set(t.group_id, [t]);
-  });
-
-  list.innerHTML = [...byGroup.entries()].map(([gid, members]) => {
-    const g = state.groups.find(x => x.group_id === gid) || {};
-    const head = `
-      <div class="group-head">
-        <span class="group-title">${escapeHtml(g.title || members[0].title)}</span>
-        <span class="group-meta">${escapeHtml(g.artist || members[0].artist || '')}</span>
-        ${members.length > 1 ? `<span class="group-badge">重复 ${members.length} 首</span>` : ''}
-      </div>`;
-    const rows = members.map(rowHtml).join('');
-    return `<div class="group">${head}${rows}</div>`;
-  }).join('');
-
-  list.querySelectorAll('.track-row').forEach(row => {
-    row.addEventListener('click', () => openSheet(row.dataset.path));
-    const cb = row.querySelector('.track-check');
-    cb.addEventListener('click', e => {
-      e.stopPropagation();
-      toggleSelect(cb.dataset.path, cb.checked);
-    });
-  });
+  bindRowEvents();
 }
 
 function rowHtml(t) {
   const checked = state.selected.has(t.path) ? 'checked' : '';
   const tags = [];
-  if (t.format) tags.push(`<span class="tag fmt">${escapeHtml(fmtQuality(t))}</span>`);
   if (t.is_best) tags.push(`<span class="tag best">最佳版本</span>`);
   if ((t.group_size || 1) > 1 && !t.is_best) tags.push(`<span class="tag duplicate">重复</span>`);
 
@@ -182,17 +248,33 @@ function rowHtml(t) {
     <div class="track-cover">♪</div>
     <div class="track-main">
       <div class="track-title">${escapeHtml(t.title)}</div>
-      <div class="track-artist">${escapeHtml(t.artist || '未知艺人')}</div>
+      <div class="track-artist">${escapeHtml(t.artist || '未知艺人')} · ${escapeHtml(t.album || '')}</div>
     </div>
     <div class="track-side">
       <div class="track-tags">${tags.join('')}</div>
+      <div class="track-meta">
+        <span class="meta-chip">${escapeHtml(fmtQuality(t))}</span>
+        <span class="meta-chip">${fmtDuration(t.duration)}</span>
+        ${t.size ? `<span class="meta-chip">${fmtSize(t.size)}</span>` : ''}
+      </div>
       <div class="status-dots">
         <span class="dot ${t.has_lyric ? 'on' : 'off'}">词</span>
         <span class="dot ${t.has_cover ? 'on' : 'off'}">封面</span>
       </div>
-      <div class="chips">${issueChips(t)}</div>
+      <div class="chips">${lyricFormatChip(t)}${issueChips(t)}</div>
     </div>
   </div>`;
+}
+
+function bindRowEvents() {
+  document.querySelectorAll('.track-row').forEach(row => {
+    row.addEventListener('click', () => openSheet(row.dataset.path));
+    const cb = row.querySelector('.track-check');
+    cb.addEventListener('click', e => {
+      e.stopPropagation();
+      toggleSelect(cb.dataset.path, cb.checked);
+    });
+  });
 }
 
 /* ============ 选择 ============ */
@@ -344,10 +426,29 @@ async function openSheet(path) {
     $('sheet-lyric').textContent = t.lyric || '暂无歌词';
     const cover = $('sheet-cover');
     cover.innerHTML = t.cover_base64 ? `<img src="${t.cover_base64}" alt="封面">` : '♪';
-    $('sheet-chips').innerHTML = issueChips(t);
+    $('sheet-chips').innerHTML = issueChips(t) + lyricFormatChip(t);
+    renderSheetMeta(t);
     $('sheet-mask').classList.remove('hidden');
     $('sheet').classList.remove('hidden');
   } catch (e) { toast('读取详情失败：' + e.message); }
+}
+
+function renderSheetMeta(t) {
+  const fmtMeta = LYRIC_FORMAT_META[t.lyric_format] || LYRIC_FORMAT_META.empty;
+  const items = [
+    { label: '格式', value: (t.format || '未知').toUpperCase() },
+    { label: '音质', value: fmtQuality(t) },
+    { label: '时长', value: fmtDuration(t.duration) },
+    { label: '大小', value: fmtSize(t.size) || '—' },
+    { label: '歌词', value: fmtMeta.label + (t.time_lines ? `（${t.time_lines} 时间轴行）` : '') },
+    { label: '歌词字数', value: t.line_count ? `${t.line_count} 行` : '—' },
+    { label: '封面', value: t.has_cover ? (t.cover_size ? fmtSize(t.cover_size) : '已内嵌') : '无' },
+  ];
+  $('sheet-meta-grid').innerHTML = items.map(it => `
+    <div class="meta-item">
+      <div class="meta-item-label">${it.label}</div>
+      <div class="meta-item-value">${escapeHtml(it.value)}</div>
+    </div>`).join('');
 }
 
 function closeSheet() {
@@ -392,6 +493,15 @@ function bind() {
     if (!chip) return;
     state.filter = chip.dataset.filter;
     renderFilters(); renderList();
+  });
+
+  $('search-input').addEventListener('input', e => {
+    state.query = e.target.value;
+    renderList();
+  });
+  $('sort-select').addEventListener('change', e => {
+    state.sort = e.target.value;
+    renderList();
   });
 
   $('btn-fix-lyric').addEventListener('click', batchFixLyric);
