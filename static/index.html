@@ -2,46 +2,34 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>歌曲优选 · 歌词封面修复</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>音乐标签优选 · 歌词封面修复</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <!-- 顶部导航（毛玻璃固定层） -->
   <header class="topbar">
     <div class="brand">
       <div class="brand-logo">♪</div>
       <div class="brand-text">
-        <div class="brand-title">歌曲优选</div>
+        <div class="brand-title">音乐标签优选</div>
         <div class="brand-sub">去重 · 歌词 · 封面 一体化修复</div>
       </div>
     </div>
     <div class="topbar-controls">
-      <input id="folder-input" class="folder-input" type="text" placeholder="选择或粘贴歌曲文件夹…" autocomplete="off">
+      <div class="folder-wrap">
+        <input id="folder-input" class="folder-input" type="text" placeholder="选择或粘贴歌曲文件夹…" autocomplete="off" spellcheck="false">
+        <div id="folder-history" class="folder-history hidden"></div>
+      </div>
       <button id="btn-browse" class="btn btn-ghost">浏览…</button>
       <button id="btn-scan" class="btn btn-primary">扫描</button>
     </div>
   </header>
 
-  <!-- 顶部进度面板：修复过程常驻可见，无需滚到底部 -->
-  <section id="progress-panel" class="progress-panel hidden">
-    <div class="progress-head">
-      <div class="progress-title">
-        <span id="progress-spinner" class="spinner hidden"></span>
-        <span id="progress-label">准备中…</span>
-      </div>
-      <div class="progress-count"><span id="progress-done">0</span> / <span id="progress-total">0</span></div>
-    </div>
-    <div class="progress-track"><div id="progress-bar" class="progress-bar"></div></div>
-    <div id="progress-current" class="progress-current"></div>
-    <div id="progress-summary" class="progress-summary hidden"></div>
-  </section>
+  <section id="task-panel" class="task-panel hidden"></section>
 
   <main class="content">
-    <!-- 统计卡片 -->
     <section id="stats" class="stats-grid"></section>
 
-    <!-- 工具栏 -->
     <section class="toolbar">
       <label class="check-all">
         <input type="checkbox" id="check-all">
@@ -51,13 +39,16 @@
       <div class="toolbar-actions">
         <label class="toggle"><input type="checkbox" id="opt-lrc" checked><span>优先同名 .lrc</span></label>
         <label class="toggle"><input type="checkbox" id="opt-backup" checked><span>在线兜底补全</span></label>
-        <button id="btn-fix-lyric" class="btn btn-primary">批量修复歌词</button>
+        <button id="btn-diag" class="btn btn-ghost">网络自检</button>
+        <button id="btn-autofix" class="btn btn-primary">一键修复</button>
+        <button id="btn-fix-lyric" class="btn btn-ghost">批量修复歌词</button>
+        <button id="btn-timeline" class="btn btn-ghost">时间轴修复</button>
         <button id="btn-embed-cover" class="btn btn-ghost">内嵌封面</button>
+        <button id="btn-dedup" class="btn btn-ghost">去重清理</button>
         <button id="btn-delete" class="btn btn-danger">删除所选</button>
       </div>
     </section>
 
-    <!-- 搜索 + 排序 -->
     <section class="search-bar">
       <div class="search-box">
         <span class="search-icon">⌕</span>
@@ -76,10 +67,8 @@
       </label>
     </section>
 
-    <!-- 过滤 chips -->
     <section class="filters" id="filters"></section>
 
-    <!-- 单一曲目列表：按筛选 chips / 搜索 / 排序渲染，问题类型见每行标签 -->
     <section id="all-section" class="section-block">
       <div class="section-head">
         <div class="section-title">
@@ -92,7 +81,6 @@
       <section id="track-list" class="track-list"></section>
     </section>
 
-    <!-- 空状态 -->
     <section id="empty" class="empty hidden">
       <div class="empty-icon">♪</div>
       <div class="empty-title">还没有扫描歌曲</div>
@@ -100,7 +88,6 @@
     </section>
   </main>
 
-  <!-- 详情抽屉 -->
   <div id="sheet-mask" class="sheet-mask hidden"></div>
   <aside id="sheet" class="sheet hidden">
     <div class="sheet-handle"></div>
@@ -122,13 +109,14 @@
       <div class="sheet-actions">
         <button id="sheet-fix-lyric" class="btn btn-primary">修复此曲歌词</button>
         <button id="sheet-embed-cover" class="btn btn-ghost">补内嵌封面</button>
+        <button id="sheet-pick-cover" class="btn btn-ghost">选择本地封面</button>
         <button id="sheet-backup" class="btn btn-ghost">在线兜底补全</button>
         <button id="sheet-delete" class="btn btn-danger">删除此曲</button>
       </div>
+      <input id="cover-file" type="file" accept="image/*" class="hidden">
     </div>
   </aside>
 
-  <!-- 删除二次确认模态框 -->
   <div id="confirm-mask" class="confirm-mask hidden"></div>
   <aside id="confirm-dialog" class="confirm-dialog hidden" role="dialog" aria-modal="true">
     <div class="confirm-card">
@@ -136,13 +124,23 @@
       <h3 id="confirm-title">确认删除</h3>
       <p id="confirm-desc" class="confirm-desc"></p>
       <ul id="confirm-list" class="confirm-list"></ul>
-      <label class="toggle confirm-backup">
-        <input type="checkbox" id="confirm-backup" checked>
-        <span>先移入回收站目录（可恢复）</span>
-      </label>
       <div class="confirm-actions">
         <button id="confirm-cancel" class="btn btn-ghost">取消</button>
         <button id="confirm-ok" class="btn btn-danger">确认删除</button>
+      </div>
+    </div>
+  </aside>
+
+  <div id="autofix-mask" class="confirm-mask hidden"></div>
+  <aside id="autofix-dialog" class="confirm-dialog hidden" role="dialog" aria-modal="true">
+    <div class="confirm-card">
+      <div class="confirm-icon">✓</div>
+      <h3>一键修复确认</h3>
+      <p class="confirm-desc">将按 <b>封面 → 歌词 → 去重</b> 顺序处理下列曲目，修复前请核对：</p>
+      <div id="autofix-plan" class="autofix-plan"></div>
+      <div class="confirm-actions">
+        <button id="autofix-cancel" class="btn btn-ghost">取消</button>
+        <button id="autofix-ok" class="btn btn-primary">开始修复</button>
       </div>
     </div>
   </aside>
