@@ -4,6 +4,7 @@
 import os
 import base64
 import threading
+import time
 import traceback
 
 from flask import Flask, request, jsonify, send_from_directory
@@ -28,6 +29,22 @@ STATE = {
     'results': [],
 }
 STATE_LOCK = threading.Lock()
+
+
+# ---------------------------------------------------------------------------
+# 路径安全校验
+# ---------------------------------------------------------------------------
+
+def _within(root: str, path: str) -> bool:
+    """判断 path 是否位于 root 目录之内（防越界删除）。"""
+    if not root or not path:
+        return False
+    root_abs = os.path.abspath(root)
+    path_abs = os.path.abspath(path)
+    try:
+        return os.path.commonpath([root_abs, path_abs]) == root_abs
+    except ValueError:
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -213,6 +230,47 @@ def api_fix():
     if not paths:
         return jsonify({'started': False, 'error': '未选择曲目'})
     threading.Thread(target=_run_fix, args=(paths, options), daemon=True).start()
+    return jsonify({'started': True, 'total': len(paths)})
+
+
+def _run_delete(paths, backup, folder):
+    """后台批量删除：backup=True 移入回收站目录，否则物理删除。"""
+    trash_dir = os.path.join(
+        folder, '.song-keeper-trash', time.strftime('%Y%m%d-%H%M%S')) if backup else ''
+    with STATE_LOCK:
+        STATE['running'] = True
+        STATE['done'] = 0
+        STATE['total'] = len(paths)
+        STATE['results'] = []
+        STATE['current'] = ''
+    for path in paths:
+        with STATE_LOCK:
+            STATE['current'] = path
+        try:
+            if not _within(folder, path):
+                res = {'path': path, 'actions': ['failed'], 'error': '路径不在扫描目录内'}
+            else:
+                action, err = tags.delete_track(path, backup, trash_dir)
+                res = {'path': path, 'actions': [action], 'error': err}
+        except Exception:
+            res = {'path': path, 'actions': ['failed'], 'error': traceback.format_exc(limit=3)}
+        with STATE_LOCK:
+            STATE['done'] += 1
+            STATE['results'].append(res)
+    with STATE_LOCK:
+        STATE['running'] = False
+        STATE['current'] = ''
+
+
+@app.route('/api/delete', methods=['POST'])
+def api_delete():
+    body = request.get_json(silent=True) or {}
+    paths = body.get('paths') or []
+    folder = (body.get('folder') or '').strip()
+    backup = bool(body.get('backup', True))
+    if not paths:
+        return jsonify({'started': False, 'error': '未选择曲目'})
+    threading.Thread(target=_run_delete, args=(paths, backup, folder), daemon=True).start()
     return jsonify({'started': True, 'total': len(paths)})
 
 

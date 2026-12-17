@@ -7,6 +7,8 @@
 
 import os
 import re
+import shutil
+import time
 
 from mutagen.mp3 import MP3
 from mutagen.id3 import USLT, APIC
@@ -18,6 +20,10 @@ import lyric_norm
 
 AUDIO_EXTS = {'.mp3', '.flac', '.m4a', '.ogg', '.oga', '.opus', '.wma', '.ape', '.wav'}
 COVER_IMAGE_EXTS = {'.jpg', '.jpeg', '.png', '.webp', '.bmp'}
+
+# 删除备份的回收站目录（扫描时跳过，避免被移走的曲目重新出现）
+TRASH_DIR_NAME = '.song-keeper-trash'
+SKIP_DIRS = {TRASH_DIR_NAME}
 
 # 同目录常见封面文件名（去扩展名小写匹配）
 COVER_FILENAMES = {'cover', 'folder', '封面', 'album', 'front', 'folder.png'}
@@ -33,6 +39,8 @@ def scan_folder(folder: str, recursive: bool = True) -> list:
         return tracks
     walker = os.walk(folder) if recursive else [(folder, os.listdir(folder), [])]
     for root, dirs, files in walker:
+        # 跳过回收站目录与隐藏目录，避免被删曲目重新出现
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith('.')]
         for name in files:
             ext = os.path.splitext(name)[1].lower()
             if ext in AUDIO_EXTS:
@@ -324,3 +332,41 @@ def write_cover(audio, fmt: str, data: bytes, mime: str):
             MP4Cover.FORMAT_PNG if mime == 'image/png' else MP4Cover.FORMAT_JPEG))]
     elif fmt == 'ogg':
         pass  # Vorbis 原生不内嵌封面
+
+
+# ---------------------------------------------------------------------------
+# 删除（备份到回收站目录 / 物理删除）
+# ---------------------------------------------------------------------------
+
+def _unique_dest(dest: str) -> str:
+    """同名文件追加 `~序号` 后缀，避免覆盖。"""
+    if not os.path.exists(dest):
+        return dest
+    base, ext = os.path.splitext(dest)
+    i = 1
+    while True:
+        candidate = f"{base}~{i}{ext}"
+        if not os.path.exists(candidate):
+            return candidate
+        i += 1
+
+
+def delete_track(path: str, backup: bool, trash_dir: str):
+    """删除单首曲目。
+
+    - backup=True：移动到 ``trash_dir``（回收站目录，可恢复）；
+    - backup=False：物理删除。
+    返回 ``(action, error)``，action ∈ trashed / deleted / failed / missing。
+    """
+    if not os.path.isfile(path):
+        return 'missing', '文件不存在'
+    try:
+        if backup:
+            os.makedirs(trash_dir, exist_ok=True)
+            dest = _unique_dest(os.path.join(trash_dir, os.path.basename(path)))
+            shutil.move(path, dest)
+            return 'trashed', ''
+        os.remove(path)
+        return 'deleted', ''
+    except OSError as exc:
+        return 'failed', str(exc)

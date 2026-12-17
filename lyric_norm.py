@@ -3,7 +3,7 @@
 
 负责把内嵌标签里常见的错误歌词还原成可用文本：
 - 剥除被序列化成 Python list / tuple repr 的外层包裹（``['...']``）；
-- 字面转义的 ``\r\n / \n / \r / \t`` 还原为真实换行 / 空格；
+- 字面转义的 ``\\r\\n / \\n / \\r / \\t`` 还原为真实换行 / 空格；
 - 清理 NULL / None / 暂无歌词 等占位；
 - 折叠连续空行；
 - 识别「纯音乐 / 器乐曲目」占位（无人声歌词，属正常）；
@@ -131,7 +131,7 @@ def detect_issues(raw, normalized: str) -> list:
 
     标签：
     - wrapped_list    被 list/tuple repr 包裹（``['...']``）
-    - literal_escape  仍含字面转义 \n 等（清洗前）
+    - literal_escape  仍含字面转义 \\n 等（清洗前）
     - placeholder     归一化后为空占位
     - no_lyric        无歌词字段 / 空
     - instrumental     纯音乐占位（提示，非损坏）
@@ -183,7 +183,7 @@ FIXABLE_ISSUES = {
 def describe_issue(issue: str) -> str:
     return {
         'wrapped_list': '被列表包裹需拆解',
-        'literal_escape': '换行写成字面 \n',
+        'literal_escape': '换行写成字面 \\n',
         'placeholder': '歌词为占位空词',
         'no_lyric': '未内嵌歌词',
         'instrumental': '纯音乐 / 器乐曲目',

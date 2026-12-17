@@ -53,6 +53,7 @@
         <label class="toggle"><input type="checkbox" id="opt-backup" checked><span>在线兜底补全</span></label>
         <button id="btn-fix-lyric" class="btn btn-primary">批量修复歌词</button>
         <button id="btn-embed-cover" class="btn btn-ghost">内嵌封面</button>
+        <button id="btn-delete" class="btn btn-danger">删除所选</button>
       </div>
     </section>
 
@@ -135,6 +136,26 @@
         <button id="sheet-fix-lyric" class="btn btn-primary">修复此曲歌词</button>
         <button id="sheet-embed-cover" class="btn btn-ghost">补内嵌封面</button>
         <button id="sheet-backup" class="btn btn-ghost">在线兜底补全</button>
+        <button id="sheet-delete" class="btn btn-danger">删除此曲</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 删除二次确认模态框 -->
+  <div id="confirm-mask" class="confirm-mask hidden"></div>
+  <aside id="confirm-dialog" class="confirm-dialog hidden" role="dialog" aria-modal="true">
+    <div class="confirm-card">
+      <div class="confirm-icon">⚠</div>
+      <h3 id="confirm-title">确认删除</h3>
+      <p id="confirm-desc" class="confirm-desc"></p>
+      <ul id="confirm-list" class="confirm-list"></ul>
+      <label class="toggle confirm-backup">
+        <input type="checkbox" id="confirm-backup" checked>
+        <span>先移入回收站目录（可恢复）</span>
+      </label>
+      <div class="confirm-actions">
+        <button id="confirm-cancel" class="btn btn-ghost">取消</button>
+        <button id="confirm-ok" class="btn btn-danger">确认删除</button>
       </div>
     </div>
   </aside>

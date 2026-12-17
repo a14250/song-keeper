@@ -93,9 +93,9 @@ def main():
         res = app._process_one(a['path'], {
             'fix_lyric': True, 'use_lrc': False, 'embed_cover': False, 'backup_fill': False,
         })
-        assert '\\n' not in res['lyric'], '修复后不应残留字面 \n'
+        assert '\\n' not in res['lyric'], '修复后不应残留字面 \\n'
         assert 'lyric_fixed' in res['actions']
-        print('✓ 本地歌词清洗：字面 \n 已还原为换行')
+        print('✓ 本地歌词清洗：字面 \\n 已还原为换行')
 
         # ---- 兜底桩：联网补全歌词 + 封面 ----
         def fake_fetch(title, artist, want_lyric=True, want_cover=True):
