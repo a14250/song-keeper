@@ -6,6 +6,7 @@
 """
 
 import os
+import re
 
 from mutagen.mp3 import MP3
 from mutagen.id3 import USLT, APIC
@@ -68,6 +69,17 @@ def _first(values):
         return ''
     v = values[0]
     return '' if v is None else str(v)
+
+
+def _split_filename(stem: str) -> tuple:
+    """从文件名（去扩展名）解析标题 / 艺人。
+
+    常见命名：`标题 - 艺人`、`标题 - 艺人 - 专辑`；拆不开时整串作为标题。
+    """
+    parts = [p.strip() for p in re.split(r'\s[-–—]\s', stem) if p.strip()]
+    if len(parts) >= 2:
+        return parts[0], parts[1]
+    return stem.strip(), ''
 
 
 def read_lyric(audio, fmt: str) -> str:
@@ -175,6 +187,10 @@ def inspect_track(path: str) -> dict:
     """读取单首曲目并生成分析报告（不写盘）。"""
     report = {'path': path, 'filename': os.path.basename(path)}
     try:
+        report['size'] = os.path.getsize(path)
+    except OSError:
+        report['size'] = 0
+    try:
         audio, fmt = _open_audio(path)
         ext = os.path.splitext(path)[1].lower()
         report['format'] = fmt
@@ -184,30 +200,37 @@ def inspect_track(path: str) -> dict:
         cover_bytes, cover_mime = read_cover(audio, fmt)
         meta = read_meta(audio, fmt)
         quality = read_quality(audio, ext)
+        fb_title, fb_artist = _split_filename(os.path.splitext(report['filename'])[0])
 
         report.update({
-            'title': meta['title'] or os.path.splitext(report['filename'])[0],
-            'artist': meta['artist'],
+            'title': meta['title'] or fb_title,
+            'artist': meta['artist'] or fb_artist,
             'album': meta['album'],
             'raw_lyric': raw_lyric,
             'lyric': normalized,
             'issues': issues,
             'issue_labels': [lyric_norm.describe_issue(i) for i in issues],
             'has_lyric': bool(normalized),
+            'has_timestamp': lyric_norm.has_timestamp(normalized),
+            'lyric_format': lyric_norm.lyric_format(normalized),
+            'time_lines': lyric_norm.count_timestamp_lines(normalized),
+            'line_count': len([ln for ln in normalized.split('\n') if ln.strip()]),
             'has_cover': bool(cover_bytes),
             'cover_mime': cover_mime,
             'cover_size': len(cover_bytes) if cover_bytes else 0,
             **quality,
-            'ok': not ({'literal_escape', 'placeholder', 'no_lyric'} & set(issues)),
+            'ok': not (lyric_norm.FIXABLE_ISSUES & set(issues)),
         })
     except Exception as exc:
         report.update({
             'format': 'unknown', 'issues': ['read_error'],
             'issue_labels': [f'读取失败：{exc.__class__.__name__}'],
             'raw_lyric': '', 'lyric': '', 'has_lyric': False,
+            'has_timestamp': False, 'lyric_format': 'empty',
+            'time_lines': 0, 'line_count': 0,
             'has_cover': False, 'cover_mime': '', 'cover_size': 0,
             'duration': 0, 'bitrate': 0, 'sample_rate': 0, 'lossless': False,
-            'error': str(exc), 'ok': False,
+            'size': 0, 'error': str(exc), 'ok': False,
         })
     return report
 
