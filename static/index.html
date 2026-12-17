@@ -56,11 +56,53 @@
       </div>
     </section>
 
+    <!-- 搜索 + 排序 -->
+    <section class="search-bar">
+      <div class="search-box">
+        <span class="search-icon">⌕</span>
+        <input id="search-input" class="search-input" type="text" placeholder="搜索标题、艺人、专辑…" autocomplete="off">
+      </div>
+      <label class="sort-box">
+        <span class="sort-label">排序</span>
+        <select id="sort-select" class="sort-select">
+          <option value="title">标题 A–Z</option>
+          <option value="artist">艺人</option>
+          <option value="bitrate">码率</option>
+          <option value="duration">时长</option>
+          <option value="size">文件大小</option>
+          <option value="issues">问题优先</option>
+        </select>
+      </label>
+    </section>
+
     <!-- 过滤 chips -->
     <section class="filters" id="filters"></section>
 
-    <!-- 曲目分组列表 -->
-    <section id="track-list" class="track-list"></section>
+    <!-- 问题歌曲分区 -->
+    <section id="problem-section" class="section-block hidden">
+      <div class="section-head">
+        <div class="section-title">
+          <span class="section-dot bad"></span>
+          问题歌曲
+          <span id="problem-count" class="section-badge">0</span>
+        </div>
+        <span class="section-sub" id="problem-sub">歌词 / 封面 / 时间轴需处理</span>
+      </div>
+      <div id="problem-list" class="track-list"></div>
+    </section>
+
+    <!-- 全部曲目分区 -->
+    <section id="all-section" class="section-block">
+      <div class="section-head">
+        <div class="section-title">
+          <span class="section-dot"></span>
+          全部曲目
+          <span id="all-count" class="section-badge">0</span>
+        </div>
+        <span class="section-sub" id="all-sub"></span>
+      </div>
+      <section id="track-list" class="track-list"></section>
+    </section>
 
     <!-- 空状态 -->
     <section id="empty" class="empty hidden">
@@ -84,6 +126,7 @@
       <button id="sheet-close" class="icon-btn" aria-label="关闭">✕</button>
     </div>
     <div class="sheet-body">
+      <div class="sheet-meta-grid" id="sheet-meta-grid"></div>
       <div class="lyric-card">
         <div class="lyric-card-title">内嵌歌词</div>
         <pre id="sheet-lyric" class="lyric-pre">暂无歌词</pre>
