@@ -35,15 +35,17 @@ STATE_LOCK = threading.Lock()
 # ---------------------------------------------------------------------------
 
 def _stats(tracks, groups):
-    no_lyric = no_cover = need_fix = instrumental = 0
+    no_lyric = no_cover = need_fix = instrumental = no_timestamp = 0
     for t in tracks:
         issues = set(t.get('issues', []))
         if {'no_lyric', 'placeholder'} & issues:
             no_lyric += 1
         if not t.get('has_cover'):
             no_cover += 1
-        if {'literal_escape', 'placeholder', 'no_lyric'} & issues:
+        if lyric_norm.FIXABLE_ISSUES & issues:
             need_fix += 1
+        if 'plain_text' in issues:
+            no_timestamp += 1
         if 'instrumental' in issues:
             instrumental += 1
     duplicates = sum(1 for g in groups if g['size'] > 1)
@@ -52,6 +54,7 @@ def _stats(tracks, groups):
         'no_lyric': no_lyric,
         'no_cover': no_cover,
         'need_fix': need_fix,
+        'no_timestamp': no_timestamp,
         'instrumental': instrumental,
         'duplicates': duplicates,
     }
@@ -172,7 +175,11 @@ def _process_one(path: str, options: dict) -> dict:
         issues = [i for i in issues if i != 'no_cover']
     report['issues'] = issues
     report['issue_labels'] = [lyric_norm.describe_issue(i) for i in issues]
-    report['ok'] = not ({'literal_escape', 'placeholder', 'no_lyric'} & set(issues))
+    report['has_timestamp'] = lyric_norm.has_timestamp(cleaned)
+    report['lyric_format'] = lyric_norm.lyric_format(cleaned)
+    report['time_lines'] = lyric_norm.count_timestamp_lines(cleaned)
+    report['line_count'] = len([ln for ln in cleaned.split('\n') if ln.strip()])
+    report['ok'] = not (lyric_norm.FIXABLE_ISSUES & set(issues))
     return report
 
 
