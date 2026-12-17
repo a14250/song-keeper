@@ -398,11 +398,31 @@ input { font: inherit; }
   .stats-grid { grid-template-columns: repeat(3, 1fr); }
 }
 @media (max-width: 720px) {
-  .topbar { flex-wrap: wrap; gap: 10px; }
+  .topbar { flex-wrap: wrap; gap: 10px; padding: 12px 14px; }
   .folder-input { width: 100%; }
-  .stats-grid { grid-template-columns: repeat(2, 1fr); }
+  .stats-grid { grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .stat-card { padding: 14px 10px; }
+  .stat-num { font-size: 22px; }
+  .content { padding: 14px 14px 0; }
+  .toolbar { flex-direction: column; align-items: stretch; gap: 10px; }
   .toolbar-actions { margin-left: 0; width: 100%; }
+  .search-bar { flex-direction: column; align-items: stretch; }
+  .search-box { min-width: 0; }
+  .filters { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; }
+  .filters::-webkit-scrollbar { display: none; }
+  .filter-chip { flex: none; }
+  .track-row { flex-wrap: wrap; gap: 10px; padding: 12px; }
+  .track-side { flex: 1 1 100%; align-items: flex-start; }
+  .track-meta, .track-tags, .chips, .status-dots { justify-content: flex-start; }
   .sheet-meta-grid { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 560px) {
+  .stats-grid { grid-template-columns: repeat(2, 1fr); }
+  .brand-sub { display: none; }
+  .sheet { border-radius: 20px 20px 0 0; }
+  .sheet-body { padding: 0 14px 20px; }
+  .sheet-meta-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .lyric-pre { font-size: 14px; }
 }
 
 /* ============ 重复组卡片 ============ */

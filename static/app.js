@@ -227,27 +227,11 @@ function groupVisible(list) {
 
 function renderList() {
   const visible = getVisible();
-  const problemTracks = visible.filter(isProblem);
-
-  // 问题分区（平铺，便于优先处理）
-  const pSection = $('problem-section');
-  if (problemTracks.length) {
-    pSection.classList.remove('hidden');
-    $('problem-count').textContent = problemTracks.length;
-    $('problem-list').innerHTML = problemTracks.map(rowHtml).join('');
-  } else {
-    pSection.classList.add('hidden');
-    $('problem-list').innerHTML = '';
-  }
-
-  // 全量分区（按重复组一一对应归并）
   const groups = groupVisible(visible);
   $('all-count').textContent = visible.length;
   $('all-sub').textContent = state.query ? `搜索「${state.query}」的结果` : `全部曲目 · ${groups.length} 组`;
   $('track-list').innerHTML = groups.map(groupHtml).join('');
-
   $('empty').classList.toggle('hidden', state.tracks.length > 0);
-
   bindRowEvents();
 }
 
@@ -312,13 +296,15 @@ function toggleSelect(path, on) {
 }
 
 function renderSelected() {
+  const vis = getVisible();
   const n = state.selected.size;
   $('selected-count').textContent = n ? `已选 ${n} 首` : '未选择';
-  $('check-all').checked = state.tracks.length > 0 && n === state.tracks.length;
+  $('check-all').checked = vis.length > 0 && vis.every(t => state.selected.has(t.path));
 }
 
 function toggleAll(on) {
-  state.tracks.forEach(t => on ? state.selected.add(t.path) : state.selected.delete(t.path));
+  // 全选仅作用于当前筛选 / 搜索后可见的列表
+  getVisible().forEach(t => on ? state.selected.add(t.path) : state.selected.delete(t.path));
   renderList();
   renderSelected();
 }
@@ -566,16 +552,16 @@ function bind() {
     const chip = e.target.closest('.filter-chip');
     if (!chip) return;
     state.filter = chip.dataset.filter;
-    renderFilters(); renderList();
+    renderFilters(); renderList(); renderSelected();
   });
 
   $('search-input').addEventListener('input', e => {
     state.query = e.target.value;
-    renderList();
+    renderList(); renderSelected();
   });
   $('sort-select').addEventListener('change', e => {
     state.sort = e.target.value;
-    renderList();
+    renderList(); renderSelected();
   });
 
   $('btn-fix-lyric').addEventListener('click', batchFixLyric);
