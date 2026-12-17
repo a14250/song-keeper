@@ -7,11 +7,12 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+  <!-- 顶部导航（毛玻璃固定层） -->
   <header class="topbar">
     <div class="brand">
       <div class="brand-logo">♪</div>
       <div class="brand-text">
-        <div class="brand-title">音乐标签优选</div>
+        <div class="brand-title">音乐标签优选 <span style="font-size:12px;font-weight:600;opacity:.55;vertical-align:middle;">v1.3</span></div>
         <div class="brand-sub">去重 · 歌词 · 封面 一体化修复</div>
       </div>
     </div>
@@ -25,11 +26,14 @@
     </div>
   </header>
 
+  <!-- 顶部任务面板：可并行多个修复 / 删除任务，常驻可见 -->
   <section id="task-panel" class="task-panel hidden"></section>
 
   <main class="content">
+    <!-- 统计卡片 -->
     <section id="stats" class="stats-grid"></section>
 
+    <!-- 工具栏 -->
     <section class="toolbar">
       <label class="check-all">
         <input type="checkbox" id="check-all">
@@ -49,6 +53,7 @@
       </div>
     </section>
 
+    <!-- 搜索 + 排序 -->
     <section class="search-bar">
       <div class="search-box">
         <span class="search-icon">⌕</span>
@@ -67,8 +72,10 @@
       </label>
     </section>
 
+    <!-- 过滤 chips -->
     <section class="filters" id="filters"></section>
 
+    <!-- 单一曲目列表：按筛选 chips / 搜索 / 排序渲染，问题类型见每行标签 -->
     <section id="all-section" class="section-block">
       <div class="section-head">
         <div class="section-title">
@@ -81,6 +88,7 @@
       <section id="track-list" class="track-list"></section>
     </section>
 
+    <!-- 空状态 -->
     <section id="empty" class="empty hidden">
       <div class="empty-icon">♪</div>
       <div class="empty-title">还没有扫描歌曲</div>
@@ -88,6 +96,7 @@
     </section>
   </main>
 
+  <!-- 详情抽屉 -->
   <div id="sheet-mask" class="sheet-mask hidden"></div>
   <aside id="sheet" class="sheet hidden">
     <div class="sheet-handle"></div>
@@ -117,6 +126,7 @@
     </div>
   </aside>
 
+  <!-- 删除二次确认模态框 -->
   <div id="confirm-mask" class="confirm-mask hidden"></div>
   <aside id="confirm-dialog" class="confirm-dialog hidden" role="dialog" aria-modal="true">
     <div class="confirm-card">
@@ -131,6 +141,7 @@
     </div>
   </aside>
 
+  <!-- 一键修复计划确认弹窗：先展示三阶段将处理的内容，再二次确认 -->
   <div id="autofix-mask" class="confirm-mask hidden"></div>
   <aside id="autofix-dialog" class="confirm-dialog hidden" role="dialog" aria-modal="true">
     <div class="confirm-card">
