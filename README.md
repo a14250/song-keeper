@@ -2,6 +2,12 @@
 
 本地一体化工具：扫描文件夹内歌曲，**自动去重选优**，同时检查**歌词错误 / 缺失**与**封面缺失**，批量清洗内嵌歌词、内嵌封面；本地资源不足时走**在线兜底**按标题 + 艺人取回歌词与封面。界面遵循 Apple Design 规范。提供 Windows EXE 与安卓 APK 双端。
 
+<p align="center">
+  <img src="docs/screenshots/home.webp" width="320" alt="音乐标签优选 Android 端深色首页截图">
+</p>
+
+<p align="center"><sub>Android 端首页：曲库扫描、问题统计、一键修复与筛选排序</sub></p>
+
 - 仓库：`a14250/song-keeper`
 - 运行环境：Python 3.10+（EXE 冻结脚本面向 Windows；安卓端经 Chaquopy 内嵌运行时）
 
